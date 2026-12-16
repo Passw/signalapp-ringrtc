@@ -302,7 +302,7 @@ pub unsafe fn Rust_removeIceCandidates(
     removed_addresses_len: usize,
     _group: bool,
     _tcp: bool,
-    _hostname_ptr: webrtc::ptr::Borrowed<i8>,
+    _hostname_ptr: webrtc::ptr::Borrowed<std::ffi::c_char>,
 ) -> bool {
     info!("Rust_removeIceCandidates():");
     unsafe {
