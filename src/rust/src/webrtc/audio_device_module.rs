@@ -769,7 +769,13 @@ impl Worker {
             return Ok(());
         }
         if let Some(input_stream) = &self.input_stream {
-            input_stream.start().map_err(AudioStartError::CubebError)
+            let result = input_stream.start().map_err(AudioStartError::CubebError);
+            // Reset the warmup state if there is an error starting the warmup stream.
+            if result.is_err() && !send_to_webrtc {
+                self.send_to_webrtc.store(true, Ordering::SeqCst);
+                self.input_stream = None;
+            }
+            result
         } else {
             Err(AudioStartError::StartWithoutInit)
         }
