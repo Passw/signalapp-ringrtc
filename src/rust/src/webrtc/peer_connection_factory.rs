@@ -270,6 +270,30 @@ impl Default for AudioConfig {
     }
 }
 
+#[derive(Copy, Clone, Debug)]
+pub enum AudioStatus {
+    Success,
+    NoPreferenceSet,
+    PreferredDeviceNotFound,
+    PermissionDenied,
+    DeviceConnectionError,
+    InternalError,
+}
+
+impl AudioStatus {
+    // Must be kept in sync with electron (and any other clients that use it)
+    pub fn ordinal(&self) -> i32 {
+        match self {
+            Self::Success => 0,
+            Self::NoPreferenceSet => 1,
+            Self::PreferredDeviceNotFound => 2,
+            Self::PermissionDenied => 3,
+            Self::DeviceConnectionError => 4,
+            Self::InternalError => 5,
+        }
+    }
+}
+
 // An observer trait that receives notifications whenever the input or output
 // devices change.
 // These callbacks should run "quickly", as they'll be run from the cubeb worker
@@ -280,9 +304,22 @@ impl Default for AudioConfig {
 pub trait AudioDeviceObserver: Send + std::fmt::Debug {
     fn output_changed(&self, devices: AudioDeviceList);
     fn input_changed(&self, devices: AudioDeviceList);
-    fn settle_promise(&self, success: bool, audio_device: Option<AudioDevice>, request_id: u32);
-    fn settle_start_recording_via_callback(&self, success: bool, audio_device: Option<AudioDevice>);
-    fn settle_start_playback_via_callback(&self, success: bool, audio_device: Option<AudioDevice>);
+    fn settle_promise(
+        &self,
+        status: AudioStatus,
+        audio_device: Option<AudioDevice>,
+        request_id: u32,
+    );
+    fn settle_start_recording_via_callback(
+        &self,
+        status: AudioStatus,
+        audio_device: Option<AudioDevice>,
+    );
+    fn settle_start_playback_via_callback(
+        &self,
+        status: AudioStatus,
+        audio_device: Option<AudioDevice>,
+    );
 }
 
 /// The parameter type to set_audio_warmup, which should invoke a callback on start of audio warmup,

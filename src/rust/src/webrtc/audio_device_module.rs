@@ -34,16 +34,68 @@ use crate::{
     webrtc,
     webrtc::{
         audio_device_module_utils::{DeviceCollectionWrapper, do_cubeb_redactions},
-        peer_connection_factory::{AudioDevice, AudioDeviceList, AudioDeviceObserver},
+        peer_connection_factory::{AudioDevice, AudioDeviceList, AudioDeviceObserver, AudioStatus},
     },
 };
 
-#[derive(Error, Debug)]
-pub enum AudioStartError {
+#[derive(Error, Debug, Copy, Clone)]
+enum AudioStartError {
+    #[error("could not find a preferred device")]
+    DeviceNotFound(QueryDeviceError),
+    #[error("opaque_callback_data wasn't initialized")]
+    MissingAudioCallback,
     #[error("Start without successful Init call")]
     StartWithoutInit,
     #[error("Cubeb failure: {0}")]
     CubebError(cubeb::Error),
+}
+
+impl From<Result<(), AudioStartError>> for AudioStatus {
+    fn from(value: Result<(), AudioStartError>) -> Self {
+        match value {
+            Ok(_) => AudioStatus::Success,
+            Err(AudioStartError::DeviceNotFound(QueryDeviceError::NoDevicePref)) => {
+                AudioStatus::NoPreferenceSet
+            }
+            Err(AudioStartError::DeviceNotFound(QueryDeviceError::PreferredDeviceMissing)) => {
+                AudioStatus::PreferredDeviceNotFound
+            }
+            Err(AudioStartError::MissingAudioCallback) | Err(AudioStartError::StartWithoutInit) => {
+                AudioStatus::InternalError
+            }
+            // This isn't necessarily a perfect map: certain cubeb failures could be InternalError,
+            // if the backend doesn't break things out; for example, cubeb-pulse-rs uses Error::Error
+            // for almost everything
+            Err(AudioStartError::CubebError(cubeb::Error::Error)) => {
+                AudioStatus::DeviceConnectionError
+            }
+            Err(AudioStartError::CubebError(
+                cubeb::Error::InvalidFormat
+                | cubeb::Error::InvalidParameter
+                | cubeb::Error::NotSupported,
+            )) => AudioStatus::InternalError,
+            Err(AudioStartError::CubebError(cubeb::Error::DeviceUnavailable)) => {
+                AudioStatus::DeviceConnectionError
+            }
+            Err(AudioStartError::CubebError(cubeb::Error::PermissionDenied)) => {
+                AudioStatus::PermissionDenied
+            }
+        }
+    }
+}
+
+#[derive(Error, Debug, Copy, Clone)]
+enum QueryDeviceError {
+    #[error("No device preference set")]
+    NoDevicePref,
+    #[error("Preferred device not found")]
+    PreferredDeviceMissing,
+}
+
+impl From<QueryDeviceError> for AudioStartError {
+    fn from(err: QueryDeviceError) -> Self {
+        AudioStartError::DeviceNotFound(err)
+    }
 }
 
 // Stays in sync with AudioLayer in webrtc
@@ -324,8 +376,14 @@ impl Worker {
     /// Find the device ID for the preferred |device_type| device, if it is present.
     ///
     /// Refreshes the cache and retries once if the first attempt fails.
-    fn preferred_devid_for(&mut self, device_type: DeviceType) -> Option<DeviceId> {
-        fn query_device(worker: &Worker, device_type: DeviceType) -> Option<DeviceId> {
+    fn preferred_devid_for(
+        &mut self,
+        device_type: DeviceType,
+    ) -> Result<DeviceId, QueryDeviceError> {
+        fn query_device(
+            worker: &Worker,
+            device_type: DeviceType,
+        ) -> Result<DeviceId, QueryDeviceError> {
             let (cache, device_pref) = match device_type {
                 DeviceType::Input => (
                     &worker.input_device_cache,
@@ -338,34 +396,37 @@ impl Worker {
             };
             if let Some(device) = device_pref {
                 if let Some(device_info) = cache.iter().find(|d| d.device_id == device.unique_id) {
-                    return Some(device_info.devid);
+                    Ok(device_info.devid)
                 } else {
                     warn!(
                         "Saved user preference for {device_type:?} {device:?} does not correspond to a currently-known device",
                     );
+                    Err(QueryDeviceError::PreferredDeviceMissing)
                 }
             } else {
                 warn!(
                     "Attempting to initialize an {device_type:?} stream with no saved device preference"
                 );
+                Err(QueryDeviceError::NoDevicePref)
             }
-            None
         }
 
-        if let Some(d) = query_device(self, device_type) {
-            return Some(d);
-        }
+        match query_device(self, device_type) {
+            Ok(device_id) => Ok(device_id),
+            Err(QueryDeviceError::NoDevicePref) => Err(QueryDeviceError::NoDevicePref),
+            Err(QueryDeviceError::PreferredDeviceMissing) => {
+                // try to refresh the cache in case it is stale
+                if let Err(e) = self.refresh_device_cache(device_type) {
+                    warn!(
+                        "Error {e:?} while refreshing cache while getting preferred {device_type:?} device"
+                    );
+                    return Err(QueryDeviceError::PreferredDeviceMissing);
+                }
 
-        // try to refresh the cache in case it is stale
-        if let Err(e) = self.refresh_device_cache(device_type) {
-            warn!(
-                "Error {e:?} while refreshing cache while getting preferred {device_type:?} device"
-            );
-            return None;
+                // Try once more now that the cache is refreshed.
+                query_device(self, device_type)
+            }
         }
-
-        // Try once more now that the cache is refreshed.
-        query_device(self, device_type)
     }
 
     /// Find an AudioDevice object for |device_id|, if any is connected.
@@ -415,11 +476,11 @@ impl Worker {
         query_device(self, device_type, device_id)
     }
 
-    fn init_playout(&mut self) -> anyhow::Result<()> {
+    fn init_playout(&mut self) -> Result<(), AudioStartError> {
         self.should_reinit_play = true;
         let out_device = self
             .preferred_devid_for(DeviceType::Output)
-            .ok_or(anyhow!("Failed to init playout - could not find device"))?;
+            .map_err(AudioStartError::from)?;
         self.playout_device = Some(out_device);
 
         let params = cubeb::StreamParamsBuilder::new()
@@ -443,7 +504,7 @@ impl Worker {
         // if `output.len()` is not an exact multiple of WEBRTC_WINDOW.
         let mut buffer = VecDeque::<i16>::new();
         let Some(opaque_callback_data) = self.opaque_callback_data else {
-            bail!("Opaque callback data wasn't initialized");
+            return Err(AudioStartError::MissingAudioCallback);
         };
         buffer.reserve(WEBRTC_WINDOW);
         builder
@@ -521,9 +582,7 @@ impl Worker {
                 self.output_stream = Some(stream);
                 Ok(())
             }
-            Err(e) => {
-                bail!("Couldn't initialize output stream: {}", e);
-            }
+            Err(e) => Err(AudioStartError::CubebError(e)),
         }
     }
 
@@ -551,7 +610,7 @@ impl Worker {
 
     // Update the playout device, stopping and resuming playout if needed.
     // Can only fail if it fails to restart a stream.
-    fn update_playout_device(&mut self, device: AudioDevice) -> anyhow::Result<()> {
+    fn update_playout_device(&mut self, device: AudioDevice) -> Result<(), AudioStartError> {
         let should_reinit = self.should_reinit_play;
         if should_reinit && let Err(e) = self.stop_playout() {
             info!(
@@ -568,7 +627,7 @@ impl Worker {
         Ok(())
     }
 
-    fn init_recording(&mut self) -> anyhow::Result<()> {
+    fn init_recording(&mut self) -> Result<(), AudioStartError> {
         self.should_reinit_record = true;
         if !self.send_to_webrtc.load(Ordering::SeqCst) && self.input_stream.is_some() {
             // Assume that this is the flow to "upgrade" from warmup to recording and do nothing
@@ -578,7 +637,7 @@ impl Worker {
 
         let recording_device = self
             .preferred_devid_for(DeviceType::Input)
-            .ok_or(anyhow!("Failed to init recording - could not find device"))?;
+            .map_err(AudioStartError::from)?;
         self.recording_device = Some(recording_device);
 
         let builder = cubeb::StreamParamsBuilder::new()
@@ -610,7 +669,7 @@ impl Worker {
         let mut buffer = VecDeque::<i16>::new();
         let send_to_webrtc = self.send_to_webrtc.clone();
         let Some(opaque_callback_data) = self.opaque_callback_data else {
-            bail!("Opaque callback data wasn't initialized");
+            return Err(AudioStartError::MissingAudioCallback);
         };
         buffer.reserve(WEBRTC_WINDOW);
         builder
@@ -699,9 +758,7 @@ impl Worker {
                 self.input_stream = Some(stream);
                 Ok(())
             }
-            Err(e) => {
-                bail!("Couldn't initialize input stream: {}", e);
-            }
+            Err(e) => Err(AudioStartError::CubebError(e)),
         }
     }
 
@@ -737,7 +794,7 @@ impl Worker {
 
     // Update the recording device, stopping and resuming recording if needed.
     // Can only fail if it fails to restart a stream.
-    fn update_recording_device(&mut self, device: AudioDevice) -> anyhow::Result<()> {
+    fn update_recording_device(&mut self, device: AudioDevice) -> Result<(), AudioStartError> {
         let should_reinit = self.should_reinit_record;
         let was_sending_webrtc = self.send_to_webrtc.load(Ordering::SeqCst);
         if should_reinit && let Err(e) = self.stop_recording() {
@@ -755,7 +812,7 @@ impl Worker {
         Ok(())
     }
 
-    fn set_input_processing_enabled(&mut self, enabled: bool) -> anyhow::Result<()> {
+    fn set_input_processing_enabled(&mut self, enabled: bool) -> Result<(), AudioStartError> {
         if enabled == self.voice_processing_enabled {
             return Ok(());
         }
@@ -787,29 +844,34 @@ impl Worker {
     /// Utility function to notify of a completed "start recording" attempt
     fn notify_start_recording_result_via_callback(
         &self,
-        success: bool,
+        status: AudioStatus,
         device: Option<&AudioDevice>,
     ) {
         if let Some(ado) = self.audio_device_observer.as_ref() {
-            ado.settle_start_recording_via_callback(success, device.cloned());
+            ado.settle_start_recording_via_callback(status, device.cloned());
         }
     }
 
     /// Utility function to notify of a completed "start playout" attempt
     fn notify_start_playout_result_via_callback(
         &self,
-        success: bool,
+        status: AudioStatus,
         device: Option<&AudioDevice>,
     ) {
         if let Some(ado) = self.audio_device_observer.as_ref() {
-            ado.settle_start_playback_via_callback(success, device.cloned());
+            ado.settle_start_playback_via_callback(status, device.cloned());
         }
     }
 
     /// Utility function to resolve a promise for an ADM call
-    fn notify_promise_result(&self, success: bool, device: Option<&AudioDevice>, request_id: u32) {
+    fn notify_promise_result(
+        &self,
+        status: AudioStatus,
+        device: Option<&AudioDevice>,
+        request_id: u32,
+    ) {
         if let Some(ado) = self.audio_device_observer.as_ref() {
-            ado.settle_promise(success, device.cloned(), request_id);
+            ado.settle_promise(status, device.cloned(), request_id);
         }
     }
 
@@ -828,7 +890,7 @@ impl Worker {
                             let e =
                                 anyhow!("No such output device {}", truncate_for_logging(&device));
                             self.notify_promise_result(
-                                false,
+                                AudioStatus::PreferredDeviceNotFound,
                                 Some(&AudioDevice {
                                     name: String::new(),
                                     unique_id: device,
@@ -837,14 +899,15 @@ impl Worker {
                             );
                             Err(e)
                         }
-                        Some(audio_device) => self
-                            .update_playout_device(audio_device.clone())
-                            .inspect_err(|_| {
-                                self.notify_promise_result(false, Some(&audio_device), request_id)
-                            })
-                            .inspect(|_| {
-                                self.notify_promise_result(true, Some(&audio_device), request_id)
-                            }),
+                        Some(audio_device) => {
+                            let status = self.update_playout_device(audio_device.clone());
+                            self.notify_promise_result(
+                                status.into(),
+                                Some(&audio_device),
+                                request_id,
+                            );
+                            status.context("UpdatePlayoutDevice")
+                        }
                     }
                 }
                 Event::SetRecordingDevice { device, request_id } => {
@@ -853,7 +916,7 @@ impl Worker {
                             let e =
                                 anyhow!("No such input device {}", truncate_for_logging(&device));
                             self.notify_promise_result(
-                                false,
+                                AudioStatus::PreferredDeviceNotFound,
                                 Some(&AudioDevice {
                                     name: String::new(),
                                     unique_id: device,
@@ -862,123 +925,101 @@ impl Worker {
                             );
                             Err(e)
                         }
-                        Some(audio_device) => self
-                            .update_recording_device(audio_device.clone())
-                            .inspect_err(|_| {
-                                self.notify_promise_result(false, Some(&audio_device), request_id)
-                            })
-                            .inspect(|_| {
-                                self.notify_promise_result(true, Some(&audio_device), request_id)
-                            }),
+                        Some(audio_device) => {
+                            let status = self.update_recording_device(audio_device.clone());
+                            self.notify_promise_result(
+                                status.into(),
+                                Some(&audio_device),
+                                request_id,
+                            );
+                            status.context("UpdateRecordingDevice")
+                        }
                     }
                 }
-                Event::InitPlayout => self.init_playout().inspect_err(|_| {
-                    // InitPlayout is not directly called by desktop but rather by WebRTC,
-                    // so there is not a request ID.
-                    // Note that we should **not** notify on success, as "successful init" is not
-                    // meaningful to the user -- we wait for "successful start".
-                    self.notify_start_playout_result_via_callback(
-                        false,
-                        self.preferred_playout_device.as_ref(),
-                    )
-                }),
-                Event::StartPlayout => self
-                    .start_playout()
-                    .inspect_err(|e| {
-                        // Skip the callback in this case; it's quite likely that we just sent a callback
-                        // about the init failure
-                        if !matches!(e, AudioStartError::StartWithoutInit) {
-                            // StartPlayout is not directly called by desktop but rather by WebRTC,
-                            // so there is not a request ID
-                            self.notify_start_playout_result_via_callback(
-                                false,
-                                self.preferred_playout_device.as_ref(),
-                            )
-                        }
-                    })
-                    .inspect(|_| {
+                Event::InitPlayout => {
+                    let status = self.init_playout();
+                    if status.is_err() {
+                        // InitPlayout is not directly called by desktop but rather by WebRTC,
+                        // so there is not a request ID.
+                        // Note that we should **not** notify on success, as "successful init" is not
+                        // meaningful to the user -- we wait for "successful start".
                         self.notify_start_playout_result_via_callback(
-                            true,
+                            status.into(),
+                            self.preferred_playout_device.as_ref(),
+                        );
+                    }
+                    status.context("InitPlayout")
+                }
+                Event::StartPlayout => {
+                    let status = self.start_playout();
+                    if status.is_ok() || !matches!(status, Err(AudioStartError::StartWithoutInit)) {
+                        // Skip the error callback if it's StartWithoutInit; it's quite likely that we
+                        // just sent a callback about an init failure in that case.
+                        // StartPlayout is not directly called by desktop but rather by WebRTC,
+                        // so there is not a request ID
+                        self.notify_start_playout_result_via_callback(
+                            status.into(),
                             self.preferred_playout_device.as_ref(),
                         )
-                    })
-                    .context("StartPlayout"),
+                    }
+                    status.context("StartPlayout")
+                }
                 Event::StopPlayout => self.stop_playout(), // don't propagate to client; nothing they can do
-                Event::InitRecording => self.init_recording().inspect_err(|_| {
-                    // InitRecording is not directly called by desktop but rather by WebRTC,
-                    // so there is not a request ID
-                    // Note that we should **not** notify on success, as "successful init" is not
-                    // meaningful to the user -- we wait for "successful start".
-                    self.notify_start_recording_result_via_callback(
-                        false,
-                        self.preferred_recording_device.as_ref(),
-                    )
-                }),
-                Event::StartRecording => self
-                    .start_recording(true)
-                    .inspect_err(|e| {
-                        if !matches!(e, AudioStartError::StartWithoutInit) {
-                            // StartRecording is not directly called by desktop but rather by WebRTC,
-                            // so there is not a request ID
-                            self.notify_start_recording_result_via_callback(
-                                false,
-                                self.preferred_recording_device.as_ref(),
-                            )
-                        }
-                    })
-                    .inspect(|_| {
+                Event::InitRecording => {
+                    let status = self.init_recording();
+                    if status.is_err() {
+                        // InitRecording is not directly called by desktop but rather by WebRTC,
+                        // so there is not a request ID
+                        // Note that we should **not** notify on success, as "successful init" is not
+                        // meaningful to the user -- we wait for "successful start".
                         self.notify_start_recording_result_via_callback(
-                            true,
+                            status.into(),
                             self.preferred_recording_device.as_ref(),
                         )
-                    })
-                    .context("StartRecording"),
+                    }
+                    status.context("InitRecording")
+                }
+                Event::StartRecording => {
+                    let status = self.start_recording(true);
+                    if status.is_ok() || !matches!(status, Err(AudioStartError::StartWithoutInit)) {
+                        // StartRecording is not directly called by desktop but rather by WebRTC,
+                        // so there is not a request ID
+                        self.notify_start_recording_result_via_callback(
+                            status.into(),
+                            self.preferred_recording_device.as_ref(),
+                        )
+                    }
+                    status.context("StartRecording")
+                }
                 Event::WarmupRecording(request_id) => {
                     if let Err(e) = self.init_recording() {
                         self.notify_promise_result(
-                            false,
+                            Err(e).into(),
                             self.preferred_recording_device.as_ref(),
                             request_id,
                         );
-                        Err(e)
+                        Err(e).context("InitRecording")
                     } else {
-                        self.start_recording(false)
-                            .inspect_err(|_| {
-                                self.notify_promise_result(
-                                    false,
-                                    self.preferred_recording_device.as_ref(),
-                                    request_id,
-                                );
-                            })
-                            .inspect(|_| {
-                                self.notify_promise_result(
-                                    true,
-                                    self.preferred_recording_device.as_ref(),
-                                    request_id,
-                                )
-                            })
-                            .context("WarmupRecording")
+                        let status = self.start_recording(false);
+                        self.notify_promise_result(
+                            status.into(),
+                            self.preferred_recording_device.as_ref(),
+                            request_id,
+                        );
+                        status.context("WarmupRecording")
                     }
                 }
                 Event::SetInputProcessing(voice_processing_enabled, request_id) => {
                     // Note that (as of mid-2026) this can only fail if recording init/start fails,
                     // which might mean that the requested device is no longer available (or cannot
                     // be initialized with this mode).
-                    self.set_input_processing_enabled(voice_processing_enabled)
-                        .inspect_err(|_| {
-                            self.notify_promise_result(
-                                false,
-                                self.preferred_recording_device.as_ref(),
-                                request_id,
-                            )
-                        })
-                        .inspect(|_| {
-                            self.notify_promise_result(
-                                true,
-                                self.preferred_recording_device.as_ref(),
-                                request_id,
-                            )
-                        })
+                    let status = self.set_input_processing_enabled(voice_processing_enabled);
+                    self.notify_promise_result(
+                        status.into(),
+                        self.preferred_recording_device.as_ref(),
+                        request_id,
+                    );
+                    status.context("SetInputProcessing")
                 }
                 Event::StopRecording => self.stop_recording(), // don't propagate to client; nothing they can do
                 Event::PlayoutDelay => {
@@ -1353,6 +1394,8 @@ impl AudioDeviceModule {
     }
 
     // Main initialization and termination
+    // NOTE: the C++ FFI in WebRTC **must** call Init to pass a callback struct.
+    // At present this is performed in RingRTCAudioDeviceModule::InitInternal
     pub fn init(&mut self, opaque_callback_data: usize) -> i32 {
         // Don't need to fully initialize (new did most of it), but *do* pass
         // this data from the C++ layer

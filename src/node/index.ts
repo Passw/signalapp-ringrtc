@@ -26,6 +26,7 @@ export type {
 } from './ringrtc/Service';
 export {
   AnswerMessage,
+  AudioStatus,
   DataMode,
   BusyMessage,
   Call,

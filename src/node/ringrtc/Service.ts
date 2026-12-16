@@ -345,18 +345,34 @@ class Requests<T> {
   }
 }
 
+// Must be kept in sync with peer_connection_factory.rs AudioStatus::ordinal
+export enum AudioStatus {
+  Success = 0,
+  NoPreferenceSet = 1,
+  PreferredDeviceNotFound = 2,
+  PermissionDenied = 3,
+  DeviceConnectionError = 4,
+  InternalError = 5,
+}
+
 export class AudioDeviceInitError extends Error {
   readonly #audioDevice: AudioDevice | undefined;
+  readonly #status: AudioStatus;
 
-  constructor(device?: AudioDevice) {
+  constructor(status: AudioStatus, device?: AudioDevice) {
     super(
       `AudioDeviceInitError: ${JSON.stringify(cleanAudioDeviceForLogging(device))}`
     );
     this.#audioDevice = device;
+    this.#status = status;
   }
 
   get audioDevice(): AudioDevice | undefined {
     return this.#audioDevice;
+  }
+
+  get status(): AudioStatus {
+    return this.#status;
   }
 }
 
@@ -455,11 +471,11 @@ export class RingRTCType {
     | null = null;
 
   handleSettleStartPlayback:
-    | ((success: boolean, device: AudioDevice | undefined) => Promise<void>)
+    | ((status: AudioStatus, device: AudioDevice | undefined) => Promise<void>)
     | null = null;
 
   handleSettleStartRecording:
-    | ((success: boolean, device: AudioDevice | undefined) => Promise<void>)
+    | ((status: AudioStatus, device: AudioDevice | undefined) => Promise<void>)
     | null = null;
 
   handleRejectedIncomingCallRequest:
@@ -1725,23 +1741,23 @@ export class RingRTCType {
 
   // Called by Rust
   onSettleStartPlayback(
-    success: boolean,
+    status: AudioStatus,
     device: AudioDevice | undefined
   ): void {
     (async () => {
       if (this.handleSettleStartPlayback) {
-        await this.handleSettleStartPlayback(success, device);
+        await this.handleSettleStartPlayback(status, device);
       }
     })().catch(e => this.logError(e.toString()));
   }
 
   // Resolve an audio-device-related promise. Called by rust
   onSettleAudioPromise(
-    success: boolean,
+    status: AudioStatus,
     device: AudioDevice | undefined,
     requestId: number
   ): void {
-    if (success) {
+    if (status === AudioStatus.Success) {
       if (!this._audioDeviceRequests.resolve(requestId, device)) {
         this.logWarn(
           `Invalid request ID for onSettleAudioPromise: ${requestId}`
@@ -1750,7 +1766,7 @@ export class RingRTCType {
     } else if (
       !this._audioDeviceRequests.reject(
         requestId,
-        new AudioDeviceInitError(device)
+        new AudioDeviceInitError(status, device)
       )
     ) {
       this.logWarn(`Invalid request ID for onSettleAudioPromise: ${requestId}`);
@@ -1759,12 +1775,12 @@ export class RingRTCType {
 
   // Called by Rust
   onSettleStartRecording(
-    success: boolean,
+    status: AudioStatus,
     device: AudioDevice | undefined
   ): void {
     (async () => {
       if (this.handleSettleStartRecording) {
-        await this.handleSettleStartRecording(success, device);
+        await this.handleSettleStartRecording(status, device);
       }
     })().catch(e => this.logError(e.toString()));
   }

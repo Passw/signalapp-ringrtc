@@ -50,8 +50,8 @@ use crate::{
         media::{AudioTrack, VideoFrame, VideoPixelFormat, VideoSink, VideoSource, VideoTrack},
         peer_connection::AudioLevel,
         peer_connection_factory::{
-            self as pcf, AudioDevice, AudioDeviceList, AudioDeviceObserver, DefaultAudioDevice,
-            IceServer, IceServers, PeerConnectionFactory, SetAudioWarmup,
+            self as pcf, AudioDevice, AudioDeviceList, AudioDeviceObserver, AudioStatus,
+            DefaultAudioDevice, IceServer, IceServers, PeerConnectionFactory, SetAudioWarmup,
         },
         peer_connection_observer::NetworkRoute,
     },
@@ -128,7 +128,7 @@ impl log::Log for Log {
 
 #[derive(Debug, Clone)]
 pub struct AudioCallbackSettle {
-    success: bool,
+    status: AudioStatus,
     audio_device: Option<AudioDevice>,
 }
 
@@ -209,7 +209,7 @@ pub enum Event {
     InputDeviceChanged(AudioDeviceList),
     SettlePlaybackStart(AudioCallbackSettle),
     SettleAudioPromise {
-        success: bool,
+        status: AudioStatus,
         audio_device: Option<AudioDevice>,
         request_id: u32,
     },
@@ -404,11 +404,15 @@ impl AudioDeviceObserver for ElectronAudioDeviceObserver {
         }
     }
 
-    fn settle_start_playback_via_callback(&self, success: bool, audio_device: Option<AudioDevice>) {
+    fn settle_start_playback_via_callback(
+        &self,
+        status: AudioStatus,
+        audio_device: Option<AudioDevice>,
+    ) {
         if let Err(e) = self
             .event_reporter
             .send(Event::SettlePlaybackStart(AudioCallbackSettle {
-                success,
+                status,
                 audio_device,
             }))
         {
@@ -416,9 +420,14 @@ impl AudioDeviceObserver for ElectronAudioDeviceObserver {
         }
     }
 
-    fn settle_promise(&self, success: bool, audio_device: Option<AudioDevice>, request_id: u32) {
+    fn settle_promise(
+        &self,
+        status: AudioStatus,
+        audio_device: Option<AudioDevice>,
+        request_id: u32,
+    ) {
         if let Err(e) = self.event_reporter.send(Event::SettleAudioPromise {
-            success,
+            status,
             audio_device,
             request_id,
         }) {
@@ -428,13 +437,13 @@ impl AudioDeviceObserver for ElectronAudioDeviceObserver {
 
     fn settle_start_recording_via_callback(
         &self,
-        success: bool,
+        status: AudioStatus,
         audio_device: Option<AudioDevice>,
     ) {
         if let Err(e) = self
             .event_reporter
             .send(Event::SettleRecordingStart(AudioCallbackSettle {
-                success,
+                status,
                 audio_device,
             }))
         {
@@ -2559,13 +2568,13 @@ fn report_audio_method_result_callback<'a>(
     method_name: &str,
     settle_state: AudioCallbackSettle,
 ) -> JsResult<'a, JsValue> {
-    let success_js = cx.boolean(settle_state.success).upcast();
+    let status_js = cx.number(settle_state.status.ordinal()).upcast();
 
     let args = if let Some(device) = settle_state.audio_device {
         let js_info = audio_device_to_js_object(cx, &device)?;
-        [success_js, js_info.upcast()]
+        [status_js, js_info.upcast()]
     } else {
-        [success_js, cx.undefined().upcast()]
+        [status_js, cx.undefined().upcast()]
     };
     let method = observer.get::<JsFunction, _, _>(cx, method_name)?;
     method.call(cx, observer, args)?;
@@ -3313,19 +3322,19 @@ fn processEvents(mut cx: FunctionContext) -> JsResult<JsValue> {
                 )?;
             }
             Event::SettleAudioPromise {
-                success,
+                status,
                 audio_device,
                 request_id,
             } => {
-                let success_js = cx.boolean(success).upcast();
+                let status_js = cx.number(status.ordinal()).upcast();
 
                 let request_id_js = cx.number(request_id).upcast();
 
                 let args = if let Some(device) = audio_device {
                     let js_info = audio_device_to_js_object(&mut cx, &device)?;
-                    [success_js, js_info.upcast(), request_id_js]
+                    [status_js, js_info.upcast(), request_id_js]
                 } else {
-                    [success_js, cx.undefined().upcast(), request_id_js]
+                    [status_js, cx.undefined().upcast(), request_id_js]
                 };
                 let method = observer.get::<JsFunction, _, _>(&mut cx, "onSettleAudioPromise")?;
                 method.call(&mut cx, observer, args)?;

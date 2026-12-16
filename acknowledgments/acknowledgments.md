@@ -1764,7 +1764,7 @@ THIS SOFTWARE.
 
 ```
 
-## cubeb-core 0.38.0, cubeb-sys 0.38.0, cubeb 0.38.0
+## cubeb-core 0.39.0, cubeb-sys 0.39.0, cubeb 0.39.0
 
 ```
 Copyright © 2017 Mozilla Foundation
