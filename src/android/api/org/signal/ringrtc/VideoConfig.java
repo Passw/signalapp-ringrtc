@@ -6,41 +6,48 @@
 package org.signal.ringrtc;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import org.webrtc.VideoCodecInfo;
 
 import java.util.Objects;
 
+/**
+ * Per-codec video configuration. VP8 is always negotiated, so only its hardware flags have an effect.
+ */
 public class VideoConfig {
-  public boolean enableHardwareVp9Encode;
-  public boolean enableHardwareVp9Decode;
-  public boolean enableSoftwareVp9Encode;
-  public boolean enableSoftwareVp9Decode;
-  public boolean enableHardwareH265Encode;
-  public boolean enableHardwareH265Decode;
+  @NonNull public final VideoCodecConfig vp8;
+  @NonNull public final VideoCodecConfig vp9;
+  @NonNull public final VideoCodecConfig h265;
 
   public VideoConfig() {
-    this.enableHardwareVp9Encode = false;
-    this.enableHardwareVp9Decode = false;
-    this.enableSoftwareVp9Encode = false;
-    this.enableSoftwareVp9Decode = false;
-    this.enableHardwareH265Encode = false;
-    this.enableHardwareH265Decode = false;
+    this(new VideoCodecConfig(true, true, true, true), new VideoCodecConfig(), new VideoCodecConfig());
+  }
+
+  public VideoConfig(@NonNull VideoCodecConfig vp8,
+                     @NonNull VideoCodecConfig vp9,
+                     @NonNull VideoCodecConfig h265) {
+    this.vp8 = vp8;
+    this.vp9 = vp9;
+    this.h265 = h265;
   }
 
   public VideoConfig(@NonNull VideoConfig other) {
-    this.enableHardwareVp9Encode = other.enableHardwareVp9Encode;
-    this.enableHardwareVp9Decode = other.enableHardwareVp9Decode;
-    this.enableSoftwareVp9Encode = other.enableSoftwareVp9Encode;
-    this.enableSoftwareVp9Decode = other.enableSoftwareVp9Decode;
-    this.enableHardwareH265Encode = other.enableHardwareH265Encode;
-    this.enableHardwareH265Decode = other.enableHardwareH265Decode;
+    this(new VideoCodecConfig(other.vp8), new VideoCodecConfig(other.vp9), new VideoCodecConfig(other.h265));
   }
 
-  boolean isVp9EncodeEnabled() {
-    return enableSoftwareVp9Encode || enableHardwareVp9Encode;
-  }
-
-  boolean isVp9DecodeEnabled() {
-    return enableSoftwareVp9Decode || enableHardwareVp9Decode;
+  @Nullable
+  VideoCodecConfig forCodec(@NonNull VideoCodecInfo info) {
+    if (Util.isVp8(info)) {
+      return vp8;
+    }
+    if (Util.isVp9(info)) {
+      return vp9;
+    }
+    if (Util.isH265(info)) {
+      return h265;
+    }
+    return null;
   }
 
   /**
@@ -48,25 +55,15 @@ public class VideoConfig {
    */
   @NonNull
   VideoConfig intersect(@NonNull VideoConfig other) {
-    VideoConfig result = new VideoConfig();
-    result.enableHardwareVp9Encode  = enableHardwareVp9Encode  && other.enableHardwareVp9Encode;
-    result.enableHardwareVp9Decode  = enableHardwareVp9Decode  && other.enableHardwareVp9Decode;
-    result.enableSoftwareVp9Encode  = enableSoftwareVp9Encode  && other.enableSoftwareVp9Encode;
-    result.enableSoftwareVp9Decode  = enableSoftwareVp9Decode  && other.enableSoftwareVp9Decode;
-    result.enableHardwareH265Encode = enableHardwareH265Encode && other.enableHardwareH265Encode;
-    result.enableHardwareH265Decode = enableHardwareH265Decode && other.enableHardwareH265Decode;
-    return result;
+    return new VideoConfig(vp8.intersect(other.vp8), vp9.intersect(other.vp9), h265.intersect(other.h265));
   }
 
   @Override
   public String toString() {
     return "VideoConfig{" +
-           "enableHardwareVp9Encode=" + enableHardwareVp9Encode +
-           ", enableHardwareVp9Decode=" + enableHardwareVp9Decode +
-           ", enableSoftwareVp9Encode=" + enableSoftwareVp9Encode +
-           ", enableSoftwareVp9Decode=" + enableSoftwareVp9Decode +
-           ", enableHardwareH265Encode=" + enableHardwareH265Encode +
-           ", enableHardwareH265Decode=" + enableHardwareH265Decode +
+           "vp8=" + vp8 +
+           ", vp9=" + vp9 +
+           ", h265=" + h265 +
            "}";
   }
 
@@ -75,16 +72,13 @@ public class VideoConfig {
     if (this == o) return true;
     if (o == null || getClass() != o.getClass()) return false;
     VideoConfig that = (VideoConfig) o;
-    return enableHardwareVp9Encode == that.enableHardwareVp9Encode &&
-           enableHardwareVp9Decode == that.enableHardwareVp9Decode &&
-           enableSoftwareVp9Encode == that.enableSoftwareVp9Encode &&
-           enableSoftwareVp9Decode == that.enableSoftwareVp9Decode &&
-           enableHardwareH265Encode == that.enableHardwareH265Encode &&
-           enableHardwareH265Decode == that.enableHardwareH265Decode;
+    return vp8.equals(that.vp8) &&
+           vp9.equals(that.vp9) &&
+           h265.equals(that.h265);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(enableHardwareVp9Encode, enableHardwareVp9Decode, enableSoftwareVp9Encode, enableSoftwareVp9Decode, enableHardwareH265Encode, enableHardwareH265Decode);
+    return Objects.hash(vp8, vp9, h265);
   }
 }

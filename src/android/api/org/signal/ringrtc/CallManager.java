@@ -11,8 +11,6 @@ import android.util.LongSparseArray;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import android.os.Build;
-
 import org.webrtc.AudioSource;
 import org.webrtc.AudioTrack;
 import org.webrtc.ContextUtils;
@@ -42,9 +40,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -172,58 +168,23 @@ public class CallManager {
     return builder.toString();
   }
 
-  private static boolean isHardwareEncodeBlocked() {
-    Set<String> HARDWARE_ENCODING_BLOCKLIST = new HashSet<String>() {{
-      // Samsung S6 with Exynos 7420 SoC
-      add("SM-G920F");
-      add("SM-G920FD");
-      add("SM-G920FQ");
-      add("SM-G920I");
-      add("SM-G920A");
-      add("SM-G920T");
-
-      // Samsung S7 with Exynos 8890 SoC
-      add("SM-G930F");
-      add("SM-G930FD");
-      add("SM-G930W8");
-      add("SM-G930S");
-      add("SM-G930K");
-      add("SM-G930L");
-
-      // Samsung S7 Edge with Exynos 8890 SoC
-      add("SM-G935F");
-      add("SM-G935FD");
-      add("SM-G935W8");
-      add("SM-G935S");
-      add("SM-G935K");
-      add("SM-G935L");
-
-      // Samsung A3 with Exynos 7870 SoC
-      add("SM-A320F");
-      add("SM-A320FL");
-      add("SM-A320F/DS");
-      add("SM-A320Y/DS");
-      add("SM-A320Y");
-
-      // Samsung S22 5G with Exynos 2200 SoC
-      add("SM-S901B");
-    }};
-
-    return HARDWARE_ENCODING_BLOCKLIST.contains(Build.MODEL);
-  }
-
   /**
-   * Returns {@link VideoConfig} with true for all hardware codecs the device supports, and true for all software.
+   * Returns {@link VideoConfig} with true for all hardware codecs the device supports, and true for software VPX.
    */
   private static VideoConfig computeDeviceVideoConfig(@Nullable EglBase eglBase) {
-    VideoConfig deviceConfig = new VideoConfig();
-    deviceConfig.enableHardwareVp9Encode = Util.deviceSupportsHardwareEncoder(eglBase, MediaFormat.MIMETYPE_VIDEO_VP9) && !isHardwareEncodeBlocked();
-    deviceConfig.enableHardwareVp9Decode = Util.deviceSupportsHardwareDecoder(eglBase, MediaFormat.MIMETYPE_VIDEO_VP9);
-    deviceConfig.enableSoftwareVp9Encode = true;
-    deviceConfig.enableSoftwareVp9Decode = true;
-    deviceConfig.enableHardwareH265Encode = Util.deviceSupportsHardwareEncoder(eglBase, MediaFormat.MIMETYPE_VIDEO_HEVC) && !isHardwareEncodeBlocked();
-    deviceConfig.enableHardwareH265Decode = Util.deviceSupportsHardwareDecoder(eglBase, MediaFormat.MIMETYPE_VIDEO_HEVC);
-    return deviceConfig;
+    return new VideoConfig(
+        new VideoCodecConfig(Util.deviceSupportsHardwareEncoder(eglBase, MediaFormat.MIMETYPE_VIDEO_VP8),
+                             Util.deviceSupportsHardwareDecoder(eglBase, MediaFormat.MIMETYPE_VIDEO_VP8),
+                             true,
+                             true),
+        new VideoCodecConfig(Util.deviceSupportsHardwareEncoder(eglBase, MediaFormat.MIMETYPE_VIDEO_VP9),
+                             Util.deviceSupportsHardwareDecoder(eglBase, MediaFormat.MIMETYPE_VIDEO_VP9),
+                             true,
+                             true),
+        new VideoCodecConfig(Util.deviceSupportsHardwareEncoder(eglBase, MediaFormat.MIMETYPE_VIDEO_HEVC),
+                             Util.deviceSupportsHardwareDecoder(eglBase, MediaFormat.MIMETYPE_VIDEO_HEVC),
+                             false,
+                             false));
   }
 
   static class PeerConnectionFactoryOptions extends PeerConnectionFactory.Options {
@@ -257,7 +218,7 @@ public class CallManager {
     }
 
     VideoEncoderFactory encoderFactory;
-    if (eglBase == null || isHardwareEncodeBlocked()) {
+    if (eglBase == null) {
       encoderFactory = new SoftwareVideoEncoderFactory();
     } else {
       encoderFactory = new DefaultVideoEncoderFactory(
@@ -273,7 +234,7 @@ public class CallManager {
           new GatedHardwareVideoDecoderFactory(eglBase.getEglBaseContext(), directCallVideoConfig),
           new PlatformSoftwareVideoDecoderFactory(
               eglBase.getEglBaseContext(),
-              Util.codecFilter(/* allowVp9= */ true, /* allowH265= */ false)));
+              Util.codecFilter(/* allowH265= */ false)));
     }
 
     Log.i(TAG, "createPeerConnectionFactory(): audioConfig: " + audioConfig.toString());
@@ -565,10 +526,10 @@ public class CallManager {
     int audioLevelsIntervalMillis = audioLevelsIntervalMs == null ? 0 : audioLevelsIntervalMs;
     byte dredDurationByte = dredDuration == null ? 0 : dredDuration;
     CallConfig callConfig = new CallConfig(dataMode.ordinal(), dredDurationByte, enableAudioAdaptation,
-            effectiveVideoConfig.isVp9EncodeEnabled(),
-            effectiveVideoConfig.isVp9DecodeEnabled(),
-            effectiveVideoConfig.enableHardwareH265Encode,
-            effectiveVideoConfig.enableHardwareH265Decode,
+            effectiveVideoConfig.vp9.isEncodeEnabled(),
+            effectiveVideoConfig.vp9.isDecodeEnabled(),
+            effectiveVideoConfig.h265.isEncodeEnabled(),
+            effectiveVideoConfig.h265.isDecodeEnabled(),
             statsIntervalSecs);
 
     CallContext callContext = new CallContext(callId, directFactory, localSink, remoteSink, camera);

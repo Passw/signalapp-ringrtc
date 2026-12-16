@@ -115,19 +115,15 @@ public final class Util {
      * Builds the codec-allowed predicate for an encoder/decoder factory.
      * Returns null (allow everything the factory finds) when nothing needs filtering.
      */
-    public static Predicate<MediaCodecInfo> codecFilter(boolean allowVp9, boolean allowH265) {
-        Predicate<MediaCodecInfo> filter = null;
-        if (!allowVp9) {
-            filter = excludeMimeType(MediaFormat.MIMETYPE_VIDEO_VP9);
-        }
-        if (!allowH265) {
-            Predicate<MediaCodecInfo> h265Filter = excludeMimeType(MediaFormat.MIMETYPE_VIDEO_HEVC);
-            filter = (filter == null) ? h265Filter : filter.and(h265Filter);
-        }
-        return filter;
+    public static Predicate<MediaCodecInfo> codecFilter(boolean allowH265) {
+        return allowH265 ? null : excludeMimeType(MediaFormat.MIMETYPE_VIDEO_HEVC);
     }
 
     // Match WebRTC's VideoCodecMimeType enum names
+    static boolean isVp8(@NonNull VideoCodecInfo info) {
+        return "VP8".equalsIgnoreCase(info.name);
+    }
+
     static boolean isVp9(@NonNull VideoCodecInfo info) {
         return "VP9".equalsIgnoreCase(info.name);
     }

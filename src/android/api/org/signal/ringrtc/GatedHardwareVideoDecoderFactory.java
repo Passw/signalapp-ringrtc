@@ -34,11 +34,8 @@ final class GatedHardwareVideoDecoderFactory implements VideoDecoderFactory {
   @Override
   @Nullable
   public VideoDecoder createDecoder(@NonNull VideoCodecInfo info) {
-    VideoConfig config = directCallVideoConfig.get();
-    if (Util.isVp9(info) && !config.enableHardwareVp9Decode) {
-      return null;
-    }
-    if (Util.isH265(info) && !config.enableHardwareH265Decode) {
+    VideoCodecConfig codecConfig = directCallVideoConfig.get().forCodec(info);
+    if (codecConfig != null && !codecConfig.hardwareDecode) {
       return null;
     }
     return delegate.createDecoder(info);
