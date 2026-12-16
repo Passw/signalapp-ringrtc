@@ -167,7 +167,11 @@ pub unsafe extern "C" fn Java_org_signal_ringrtc_CallManager_ringrtcProceed(
                 .get_field(&jni_call_config, jni_str!("dredDuration"), &BYTE_TYPE)?
                 .into_byte()?;
             let enable_adaptation = env
-                .get_field(&jni_call_config, jni_str!("enableAdaptation"), &BOOL_TYPE)?
+                .get_field(
+                    &jni_call_config,
+                    jni_str!("enableAudioAdaptation"),
+                    &BOOL_TYPE,
+                )?
                 .into_bool()?;
             let enable_vp9_encode = env
                 .get_field(&jni_call_config, jni_str!("enableVp9Encode"), &BOOL_TYPE)?

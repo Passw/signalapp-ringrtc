@@ -526,7 +526,7 @@ public class CallManager {
    * @param videoConfig            the video configuration for this Call; hardware codecs are additionally
    *                               limited to what the device supports
    * @param dredDuration           if provided, client will encode DRED PLC for the period specified
-   * @param enableAdaptation       if true, adapt the audio encoding to the network
+   * @param enableAudioAdaptation  if true, adapt the audio encoding to the network
    * @param enableCamera           if true, enable the local camera video track when created
    * @param statsIntervalSecs      if provided, changes the stats log interval
    *
@@ -543,7 +543,7 @@ public class CallManager {
                       @Nullable Integer                        audioLevelsIntervalMs,
                       @NonNull  VideoConfig                    videoConfig,
                       @Nullable Byte                           dredDuration,
-                                boolean                        enableAdaptation,
+                                boolean                        enableAudioAdaptation,
                                 boolean                        enableCamera,
                       @Nullable Integer                        statsIntervalSecs)
     throws CallException
@@ -564,7 +564,7 @@ public class CallManager {
 
     int audioLevelsIntervalMillis = audioLevelsIntervalMs == null ? 0 : audioLevelsIntervalMs;
     byte dredDurationByte = dredDuration == null ? 0 : dredDuration;
-    CallConfig callConfig = new CallConfig(dataMode.ordinal(), dredDurationByte, enableAdaptation,
+    CallConfig callConfig = new CallConfig(dataMode.ordinal(), dredDurationByte, enableAudioAdaptation,
             effectiveVideoConfig.isVp9EncodeEnabled(),
             effectiveVideoConfig.isVp9DecodeEnabled(),
             effectiveVideoConfig.enableHardwareH265Encode,

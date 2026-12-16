@@ -980,7 +980,7 @@ fn proceed(mut cx: FunctionContext) -> JsResult<JsValue> {
         .get::<JsNumber, _, _>(&mut cx, "dredDuration")?
         .value(&mut cx) as u8;
     let enable_adaptation = js_call_config
-        .get::<JsBoolean, _, _>(&mut cx, "enableAdaptation")?
+        .get::<JsBoolean, _, _>(&mut cx, "enableAudioAdaptation")?
         .value(&mut cx);
     let enable_vp9_encode = js_call_config
         .get::<JsBoolean, _, _>(&mut cx, "enableVp9Encode")?

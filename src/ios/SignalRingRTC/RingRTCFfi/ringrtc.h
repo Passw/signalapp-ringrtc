@@ -638,7 +638,7 @@ typedef struct AppOptionalUInt16 {
 typedef struct AppCallConfig {
     int32_t dataMode;
     uint8_t dredDuration;
-    bool enableAdaptation;
+    bool enableAudioAdaptation;
     bool enableVp9Encode;
     bool enableVp9Decode;
     bool enableH265Encode;
