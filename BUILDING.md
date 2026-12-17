@@ -281,3 +281,12 @@ manually by dragging it in from
 We use `rustfmt` to keep the rust code tidy. To run:
 
     cargo +nightly fmt
+
+### Checks
+
+To run all CI checks and get a list of the ones that failed, run:
+
+    bin/ci/run-checks
+
+You can also run them individually, such as `bin/ci/run-checks clippy shell`; `bin/ci/run-checks --help` lists them and
+the script behind each one.

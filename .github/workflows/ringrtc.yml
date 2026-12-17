@@ -4,6 +4,10 @@ on:
     branches: [ main, 'staging/*' ]
   pull_request: # all target branches
 
+env:
+  # Stop the bin/ci/ check scripts at the first failure and report it as an annotation.
+  CI_MODE: true
+
 jobs:
   code_formatting:
     name: Code Formatting
@@ -11,14 +15,11 @@ jobs:
     steps:
     - uses: actions/checkout@v6
     - run: rustup toolchain install nightly --profile minimal --component rustfmt
-    - name: Check rust format
-      run: cargo +nightly fmt -- --check
     - name: Install for node
       run: npm ci
       working-directory: src/node
-    - name: Check typescript format
-      run: npm run check-format
-      working-directory: src/node
+    - name: Check Rust and TypeScript format
+      run: ./bin/ci/check-format
 
   lints:
     name: Lints
@@ -37,18 +38,12 @@ jobs:
         cache-workspaces: |
           .
           call_sim/docker/signaling_server
-    - run: shellcheck **/*.sh config/tools.properties bin/build-aar bin/build-desktop bin/build-ios bin/build-javadoc bin/build-rustdoc bin/check-ffi-version bin/check-swift-package bin/fetch-artifact bin/generate-ffi-header bin/gsync-webrtc bin/prepare-workspace bin/run-ios-tests bin/update-changelog src/rust/scripts/run-tests
-    # Skip the Python scripts not written with flake8 style. (Try not to add more.)
-    # We ignore 503; it's contradictory with 504!
-    # https://www.flake8rules.com/rules/W503.html, https://www.flake8rules.com/rules/W504.html
-    # E501 is line length >79.
-    - run: cd bin && python3 -m flake8 . --exclude measure-cpu.py --ignore=W503,E501
-    - name: Set up mypy types
-      run: mkdir .mypy_cache/
-    # Only include typed Python scripts here.
-    - run: python3 -m mypy --python-version 3.13 --strict bin/convert_webrtc_acknowledgments.py bin/fetch-artifact.py
+    - name: ShellCheck
+      run: ./bin/ci/lint-shell
+    - name: Python lints
+      run: ./bin/ci/lint-python
     - name: Check acknowledgments
-      run: ./bin/regenerate_acknowledgments.sh && git diff --name-status --exit-code acknowledgments
+      run: ./bin/ci/check-acknowledgments
     - name: Check FFI header
       run: ./bin/generate-ffi-header --verify
     - name: Check FFI version marker
@@ -56,26 +51,12 @@ jobs:
     - name: Check Swift package
       run: ./bin/check-swift-package
     - name: Clippy
-      run: ./bin/clippy.sh
+      run: ./bin/ci/clippy.sh
     - name: Install for node
       run: npm ci
       working-directory: src/node
-    - name: Check typescript
-      run: npm run oxlint
-      working-directory: src/node
-    - name: Check package.json for prebuildChecksum
-      run: >-
-        grep -q '"prebuildChecksum": ""' package.json
-      working-directory: src/node
-    - name: Compare package.json and package-lock.json versions
-      run: >
-        PKG_OG=$(jq -r .version package.json);
-        PKG_LOCK=$(jq -r .version package-lock.json);
-        if [ "$PKG_OG" != "$PKG_LOCK" ]; then
-          echo "package.json and package-lock.json versions do not match";
-          exit 1;
-        fi
-      working-directory: src/node
+    - name: TypeScript lints
+      run: ./bin/ci/lint-node
 
   tests:
     name: Tests

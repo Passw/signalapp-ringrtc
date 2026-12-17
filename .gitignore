@@ -23,3 +23,4 @@ src/android/.settings
 call_sim/docker/local_sfu
 /.build
 /.swiftpm
+.mypy_cache/
