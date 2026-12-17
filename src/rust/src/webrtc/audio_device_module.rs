@@ -60,6 +60,9 @@ impl From<Result<(), AudioStartError>> for AudioStatus {
             Err(AudioStartError::DeviceNotFound(QueryDeviceError::PreferredDeviceMissing)) => {
                 AudioStatus::PreferredDeviceNotFound
             }
+            Err(AudioStartError::DeviceNotFound(QueryDeviceError::EnumerateDevicesFailure(_))) => {
+                AudioStatus::InternalError
+            }
             Err(AudioStartError::MissingAudioCallback) | Err(AudioStartError::StartWithoutInit) => {
                 AudioStatus::InternalError
             }
@@ -90,6 +93,8 @@ enum QueryDeviceError {
     NoDevicePref,
     #[error("Preferred device not found")]
     PreferredDeviceMissing,
+    #[error("Could not enumerate devices: {0}")]
+    EnumerateDevicesFailure(cubeb::Error),
 }
 
 impl From<QueryDeviceError> for AudioStartError {
@@ -237,7 +242,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn refresh_device_cache(&mut self, device_type: DeviceType) -> anyhow::Result<()> {
+    fn refresh_device_cache(&mut self, device_type: DeviceType) -> Result<(), cubeb::Error> {
         info!("Refresh {:?} devices", device_type);
         let devices = {
             // Pause logging because enumeration is noisy
@@ -375,7 +380,7 @@ impl Worker {
 
     /// Find the device ID for the preferred |device_type| device, if it is present.
     ///
-    /// Refreshes the cache and retries once if the first attempt fails.
+    /// Refreshes the cache and retries once if the saved preference is missing from the cache.
     fn preferred_devid_for(
         &mut self,
         device_type: DeviceType,
@@ -412,20 +417,17 @@ impl Worker {
         }
 
         match query_device(self, device_type) {
-            Ok(device_id) => Ok(device_id),
-            Err(QueryDeviceError::NoDevicePref) => Err(QueryDeviceError::NoDevicePref),
             Err(QueryDeviceError::PreferredDeviceMissing) => {
                 // try to refresh the cache in case it is stale
-                if let Err(e) = self.refresh_device_cache(device_type) {
-                    warn!(
+                self.refresh_device_cache(device_type)
+                    .inspect_err(|e| warn!(
                         "Error {e:?} while refreshing cache while getting preferred {device_type:?} device"
-                    );
-                    return Err(QueryDeviceError::PreferredDeviceMissing);
-                }
-
+                    ))
+                    .map_err(QueryDeviceError::EnumerateDevicesFailure)?;
                 // Try once more now that the cache is refreshed.
                 query_device(self, device_type)
             }
+            result => result,
         }
     }
 
@@ -436,7 +438,7 @@ impl Worker {
         &mut self,
         device_type: DeviceType,
         device_id: &str,
-    ) -> Option<AudioDevice> {
+    ) -> Result<AudioDevice, QueryDeviceError> {
         fn query_device(
             worker: &Worker,
             device_type: DeviceType,
@@ -461,19 +463,17 @@ impl Worker {
         }
 
         if let Some(d) = query_device(self, device_type, device_id) {
-            return Some(d);
+            return Ok(d);
         }
 
         // try to refresh the cache in case it is stale
-        if let Err(e) = self.refresh_device_cache(device_type) {
-            warn!(
-                "Error {e:?} while refreshing cache while getting preferred {device_type:?} device"
-            );
-            return None;
-        }
-
+        self.refresh_device_cache(device_type)
+            .inspect_err(|e| warn!(
+                        "Error {e:?} while refreshing cache while getting preferred {device_type:?} device"
+                    ))
+            .map_err(QueryDeviceError::EnumerateDevicesFailure)?;
         // Try once more now that the cache is refreshed.
-        query_device(self, device_type, device_id)
+        query_device(self, device_type, device_id).ok_or(QueryDeviceError::PreferredDeviceMissing)
     }
 
     fn init_playout(&mut self) -> Result<(), AudioStartError> {
@@ -897,23 +897,25 @@ impl Worker {
         for received in receiver {
             let log_str = received.to_string();
             if let Err(e) = match received {
-                Event::RefreshCache(d) => self.refresh_device_cache(d),
+                Event::RefreshCache(d) => self.refresh_device_cache(d).context("RefreshCache"),
                 Event::SetPlayoutDevice { device, request_id } => {
                     match self.find_audio_device_for(DeviceType::Output, &device) {
-                        None => {
-                            let e =
-                                anyhow!("No such output device {}", truncate_for_logging(&device));
+                        Err(e) => {
+                            let err = Err(e).context(format!(
+                                "SetPlayoutDevice: Couldn't use device {}",
+                                truncate_for_logging(&device)
+                            ));
                             self.notify_promise_result(
-                                AudioStatus::PreferredDeviceNotFound,
+                                Err(AudioStartError::DeviceNotFound(e)).into(),
                                 Some(&AudioDevice {
                                     name: String::new(),
                                     unique_id: device,
                                 }),
                                 request_id,
                             );
-                            Err(e)
+                            err
                         }
-                        Some(audio_device) => {
+                        Ok(audio_device) => {
                             let status = self.update_playout_device(audio_device.clone());
                             self.notify_promise_result(
                                 status.into(),
@@ -926,20 +928,22 @@ impl Worker {
                 }
                 Event::SetRecordingDevice { device, request_id } => {
                     match self.find_audio_device_for(DeviceType::Input, &device) {
-                        None => {
-                            let e =
-                                anyhow!("No such input device {}", truncate_for_logging(&device));
+                        Err(e) => {
+                            let err = Err(e).context(format!(
+                                "SetRecordingDevice: Couldn't use device {}",
+                                truncate_for_logging(&device)
+                            ));
                             self.notify_promise_result(
-                                AudioStatus::PreferredDeviceNotFound,
+                                Err(AudioStartError::DeviceNotFound(e)).into(),
                                 Some(&AudioDevice {
                                     name: String::new(),
                                     unique_id: device,
                                 }),
                                 request_id,
                             );
-                            Err(e)
+                            err
                         }
-                        Some(audio_device) => {
+                        Ok(audio_device) => {
                             let status = self.update_recording_device(audio_device.clone());
                             self.notify_promise_result(
                                 status.into(),
