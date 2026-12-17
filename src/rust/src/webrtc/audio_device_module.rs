@@ -594,18 +594,17 @@ impl Worker {
         }
     }
 
-    fn stop_playout(&mut self) -> anyhow::Result<()> {
+    fn stop_playout(&mut self) -> Result<(), cubeb::Error> {
         self.should_reinit_play = false;
+        let mut res = Ok(());
         if let Some(output_stream) = &self.output_stream {
-            if let Err(e) = output_stream.stop() {
-                bail!("Failed to stop playout: {}", e);
-            }
+            res = output_stream.stop();
             // Drop the stream so that it isn't reused on future calls.
             self.output_stream = None;
         }
         // Also drop the DeviceID - only save the AudioDevice
         self.playout_device = None;
-        Ok(())
+        res
     }
 
     // Update the playout device, stopping and resuming playout if needed.
@@ -775,21 +774,32 @@ impl Worker {
         }
     }
 
-    fn stop_recording(&mut self) -> anyhow::Result<()> {
+    fn stop_recording(&mut self) -> Result<(), cubeb::Error> {
         self.should_reinit_record = false;
+        let mut res = Ok(());
         if let Some(input_stream) = &self.input_stream {
-            let res = input_stream.stop();
-            // Reset **after** we stop recording to avoid sending data to webrtc incorrectly
-            self.send_to_webrtc.store(true, Ordering::SeqCst);
-            if let Err(e) = res {
-                bail!("Failed to stop recording: {}", e);
-            }
+            // If this fails, we still want to proceed with teardown; likely the stream didn't
+            // actually start, but that's not a problem for tearing down.
+            res = input_stream.stop();
             // Drop the stream so that it isn't reused on future calls.
             self.input_stream = None;
+            // Reset **after** we stop recording to avoid sending data to webrtc incorrectly
+            self.send_to_webrtc.store(true, Ordering::SeqCst);
         }
         // Also drop the DeviceID - only save the AudioDevice
         self.recording_device = None;
-        Ok(())
+        res
+    }
+
+    fn warmup_recording(&mut self) -> Result<(), AudioStartError> {
+        self.init_recording()
+            .and_then(|_| self.start_recording(false))
+            .inspect_err(|_| {
+                // Back out the entire warmup operation -- anything init or start did
+                if let Err(e) = self.stop_recording() {
+                    info!("Failed to stop recording: {:?}. Since init or start failed, this is expected", e);
+                }
+            })
     }
 
     // Update the recording device, stopping and resuming recording if needed.
@@ -804,10 +814,14 @@ impl Worker {
         }
         self.preferred_recording_device = Some(device);
         if should_reinit {
-            // this will always set should_reinit_record, so if it fails and the
-            // user selects a new device, we will still re-initialize
-            self.init_recording()?;
-            self.start_recording(was_sending_webrtc)?;
+            if was_sending_webrtc {
+                // this will always set should_reinit_record, so if it fails and the
+                // user selects a new device, we will still re-initialize
+                self.init_recording()?;
+                self.start_recording(was_sending_webrtc)?;
+            } else {
+                self.warmup_recording()?;
+            }
         }
         Ok(())
     }
@@ -964,7 +978,7 @@ impl Worker {
                     }
                     status.context("StartPlayout")
                 }
-                Event::StopPlayout => self.stop_playout(), // don't propagate to client; nothing they can do
+                Event::StopPlayout => self.stop_playout().context("StopPlayout"), // don't propagate to client; nothing they can do
                 Event::InitRecording => {
                     let status = self.init_recording();
                     if status.is_err() {
@@ -992,22 +1006,13 @@ impl Worker {
                     status.context("StartRecording")
                 }
                 Event::WarmupRecording(request_id) => {
-                    if let Err(e) = self.init_recording() {
-                        self.notify_promise_result(
-                            Err(e).into(),
-                            self.preferred_recording_device.as_ref(),
-                            request_id,
-                        );
-                        Err(e).context("InitRecording")
-                    } else {
-                        let status = self.start_recording(false);
-                        self.notify_promise_result(
-                            status.into(),
-                            self.preferred_recording_device.as_ref(),
-                            request_id,
-                        );
-                        status.context("WarmupRecording")
-                    }
+                    let status = self.warmup_recording();
+                    self.notify_promise_result(
+                        status.into(),
+                        self.preferred_recording_device.as_ref(),
+                        request_id,
+                    );
+                    status.context("WarmupRecording")
                 }
                 Event::SetInputProcessing(voice_processing_enabled, request_id) => {
                     // Note that (as of mid-2026) this can only fail if recording init/start fails,
@@ -1021,7 +1026,7 @@ impl Worker {
                     );
                     status.context("SetInputProcessing")
                 }
-                Event::StopRecording => self.stop_recording(), // don't propagate to client; nothing they can do
+                Event::StopRecording => self.stop_recording().context("StopRecording"), // don't propagate to client; nothing they can do
                 Event::PlayoutDelay => {
                     if let Err(e) = playout_delay_sender.send(self.playout_delay()) {
                         Err(anyhow!("Failed to send playout delay: {}", e))
