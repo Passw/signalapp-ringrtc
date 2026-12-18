@@ -290,3 +290,19 @@ To run all CI checks and get a list of the ones that failed, run:
 
 You can also run them individually, such as `bin/ci/run-checks clippy shell`; `bin/ci/run-checks --help` lists them and
 the script behind each one.
+
+### Docker
+
+`docker/Dockerfile` builds RingRTC for Linux and Android against the prebuilt WebRTC, and keeps all
+of its dependencies in the image, so builds and tests in the container work without network access:
+
+    docker build --platform linux/amd64 -f docker/Dockerfile -t ringrtc .
+    docker run --rm -it --network none ringrtc bash -c 'cd src/rust && ./scripts/run-tests'
+
+Pass `--build-arg BUILD_ANDROID=false` to build for Linux only, which also works on `linux/arm64`. The
+comment at the top of `docker/Dockerfile` lists the build commands to use in the container.
+
+### Dev container
+
+`.devcontainer/` builds the `dev` stage of `docker/Dockerfile`. It's Linux only; set `BUILD_ANDROID` to
+`"true"` in `devcontainer.json` on x86-64 hosts to add Android.

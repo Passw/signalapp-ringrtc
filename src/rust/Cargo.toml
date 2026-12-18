@@ -94,7 +94,7 @@ tower = { version = "0.5.2", optional = true, features = ["timeout"] }
 # Optional, needed by the "direct" and "call_sim" feature
 chrono = {version = "0.4.42", optional = true }
 
-call_protobuf = { path = "../../protobuf", package = "protobuf"}
+call_protobuf = { path = "../../protobuf", package = "ringrtc-protobuf" }
 mrp = { path = "../../mrp" }
 
 # Optional, needed by "native" feature

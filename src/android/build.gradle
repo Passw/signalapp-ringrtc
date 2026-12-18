@@ -165,3 +165,8 @@ tasks.register('version') {
         println "WebRTC version : " + project.webrtc_version
     }
 }
+
+tasks.register('printCompileSdk') {
+    def compileSdk = android.compileSdk
+    doLast { println compileSdk }
+}

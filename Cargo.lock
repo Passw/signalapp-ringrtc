@@ -440,9 +440,9 @@ dependencies = [
  "log",
  "plotters",
  "prost",
- "protobuf 2.78.2",
  "regex",
  "relative-path",
+ "ringrtc-protobuf",
  "serde",
  "serde_json",
  "sha2",
@@ -2235,7 +2235,7 @@ dependencies = [
  "libsignal-core",
  "partial-default",
  "password-hash",
- "protobuf 3.7.2",
+ "protobuf",
  "protobuf-codegen",
  "rand 0.9.5",
  "rand_core 0.9.5",
@@ -2852,14 +2852,6 @@ dependencies = [
 
 [[package]]
 name = "protobuf"
-version = "2.78.2"
-dependencies = [
- "prost-build",
- "tonic-prost-build",
-]
-
-[[package]]
-name = "protobuf"
 version = "3.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d65a1d4ddae7d8b5de68153b48f6aa3bba8cb002b243dbdbc55a5afbc98f99f4"
@@ -2877,7 +2869,7 @@ checksum = "5d3976825c0014bbd2f3b34f0001876604fe87e0c86cd8fa54251530f1544ace"
 dependencies = [
  "anyhow",
  "once_cell",
- "protobuf 3.7.2",
+ "protobuf",
  "protobuf-parse",
  "regex",
  "tempfile",
@@ -2893,7 +2885,7 @@ dependencies = [
  "anyhow",
  "indexmap 2.14.0",
  "log",
- "protobuf 3.7.2",
+ "protobuf",
  "protobuf-support",
  "tempfile",
  "thiserror 1.0.69",
@@ -3260,10 +3252,10 @@ dependencies = [
  "neon",
  "num_enum",
  "prost",
- "protobuf 2.78.2",
  "rand 0.10.2",
  "regex-aot",
  "regex-automata",
+ "ringrtc-protobuf",
  "rustls",
  "serde",
  "serde_json",
@@ -3285,6 +3277,14 @@ dependencies = [
  "windows 0.62.2",
  "x25519-dalek",
  "zkgroup",
+]
+
+[[package]]
+name = "ringrtc-protobuf"
+version = "2.78.2"
+dependencies = [
+ "prost-build",
+ "tonic-prost-build",
 ]
 
 [[package]]

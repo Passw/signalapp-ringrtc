@@ -29,7 +29,7 @@ clippy "call_link" --package ringrtc --bin call_link --features uuid,sim,sim_htt
 clippy "call_sim-cli" --package ringrtc --bin call_sim-cli --features call_sim -- -D warnings
 clippy "call_sim" --package call_sim -- -D warnings
 clippy "mrp" --package mrp -- -D warnings
-clippy "protobuf" --package protobuf --features call_sim -- -D warnings
+clippy "protobuf" --package ringrtc-protobuf --features call_sim -- -D warnings
 clippy "signaling_server" --manifest-path call_sim/docker/signaling_server/Cargo.toml -- -D warnings
 clippy "direct" --package ringrtc --bin direct --features=direct
 

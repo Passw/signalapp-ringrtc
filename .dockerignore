@@ -6,6 +6,7 @@ cscope.*
 .DS_Store
 .dir-locals.el
 .cargo
+!.cargo/config.toml
 .gradle/
 *.code-workspace
 **/.vscode
@@ -17,5 +18,9 @@ src/jar.list
 org.eclipse.buildship.core.prefs
 local.properties
 *.tar.gz
-.cargo
 .spr.yml
+.claude/
+call_sim/docker/signaling_server/target/
+src/node/build/
+src/node/dist/
+src/node/node_modules/
