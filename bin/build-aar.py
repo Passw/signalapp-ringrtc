@@ -36,8 +36,6 @@ JAR_FILES = [
 ]
 WEBRTC_SO_LIBS = ['libringrtc_rffi.so']
 SO_LIBS = WEBRTC_SO_LIBS + ['libringrtc.so']
-# Android NDK used in webrtc/src/third_party/android_toolchain/README.chromium
-NDK_REVISION = '28.0.13004108'
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -86,6 +84,9 @@ def ParseArgs():
     parser.add_argument('--webrtc-version',
                         required=True,
                         help='WebRTC version')
+    parser.add_argument('--ndk-version',
+                        required=True,
+                        help='Android NDK version')
     parser.add_argument('--install-local',
                         action='store_true',
                         help='Install to local maven repo')
@@ -141,7 +142,7 @@ def GetAarAssetDir(build_dir):
 
 
 def BuildArch(webrtc_src_dir, build_dir, arch, debug,
-              build_projects, publish_to_gcs):
+              build_projects, publish_to_gcs, ndk_dir):
 
     logging.info('Building: {} ...'.format(arch))
 
@@ -195,15 +196,6 @@ def BuildArch(webrtc_src_dir, build_dir, arch, debug,
                             os.path.join(output_dir, so))
 
     if Project.RINGRTC in build_projects:
-        ndk_dir = os.environ['ANDROID_NDK_HOME']
-        with open(os.path.join(ndk_dir, 'source.properties'), "r") as f:
-            kvs = {}
-            for line in f.readlines():
-                key, value = line.split("=")
-                kvs[key.strip()] = value.strip()
-            if kvs['Pkg.Revision'] != NDK_REVISION and publish_to_gcs:
-                raise Exception('Android NDK must be ' + NDK_REVISION)
-
         ndk_host_os = platform.system().lower()
         ndk_toolchain_dir = os.path.join(
             ndk_dir,
@@ -332,11 +324,11 @@ def ArchiveWebrtc(build_dir, debug, webrtc_version):
 
 
 def CreateLibs(webrtc_src_dir, build_dir, debug, build_projects, webrtc_version,
-               publish_to_gcs):
+               publish_to_gcs, ndk_dir):
 
     for arch in ARCHS:
         BuildArch(webrtc_src_dir, build_dir, arch, debug, build_projects,
-                  publish_to_gcs)
+                  publish_to_gcs, ndk_dir)
 
     if Project.WEBRTC in build_projects:
         CollectWebrtcLicenses(webrtc_src_dir, build_dir, debug)
@@ -400,7 +392,7 @@ def CollectAarAssets(build_dir):
 
 def PerformBuild(version, webrtc_version, gradle_dir, publish_to_gcs,
                  build_projects, install_local, install_dir, webrtc_src_dir,
-                 build_dir, debug, release):
+                 build_dir, debug, release, ndk_dir):
 
     build_types = []
     if not (debug or release):
@@ -439,7 +431,7 @@ def PerformBuild(version, webrtc_version, gradle_dir, publish_to_gcs,
                 "-PwebrtcJar={}/libwebrtc.jar".format(lib_dir),
             ]
         CreateLibs(webrtc_src_dir, build_dir, build_debug, build_projects,
-                   webrtc_version, publish_to_gcs)
+                   webrtc_version, publish_to_gcs, ndk_dir)
 
     if Project.AAR not in build_projects:
         return
@@ -548,10 +540,14 @@ def main():
                   'ORG_GRADLE_PROJECT_signingKey.')
             return 1
 
+    ndk_dir = os.path.join(os.environ.get('ANDROID_HOME', ''), 'ndk', args.ndk_version)
+    if Project.RINGRTC in build_projects and not os.path.isdir(ndk_dir):
+        raise Exception('Android NDK {0} not found in $ANDROID_HOME/ndk; install it with: sdkmanager --install "ndk;{0}"'.format(args.ndk_version))
+
     PerformBuild(args.publish_version, args.webrtc_version, args.gradle_dir,
                  publish_to_gcs, build_projects, args.install_local,
                  args.install_dir, args.webrtc_src_dir, build_dir, args.debug,
-                 args.release)
+                 args.release, ndk_dir)
 
     logging.info('''
 Version           : {}

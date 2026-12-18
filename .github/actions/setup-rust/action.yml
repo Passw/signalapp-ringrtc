@@ -37,8 +37,14 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Read tool versions
+      id: tool-versions
+      uses: ./.github/actions/tool-versions
+
     - name: Install protoc
       uses: ./.github/actions/install-protoc
+      with:
+        version: ${{ steps.tool-versions.outputs.protoc }}
 
     - name: Install Rust toolchain
       shell: bash

@@ -1,0 +1,20 @@
+name: Tool versions
+description: Read the pinned tool versions in config/tools.properties.
+
+outputs:
+  protoc:
+    description: PROTOC_VERSION
+    value: ${{ steps.read.outputs.PROTOC_VERSION }}
+  android-ndk:
+    description: ANDROID_NDK_VERSION
+    value: ${{ steps.read.outputs.ANDROID_NDK_VERSION }}
+  java:
+    description: JAVA_VERSION
+    value: ${{ steps.read.outputs.JAVA_VERSION }}
+
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      run: grep -E '^[A-Z0-9_]+=' config/tools.properties >> "$GITHUB_OUTPUT"

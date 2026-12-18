@@ -29,7 +29,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  NDK_VERSION: '28.0.13004108'
 
 jobs:
   build_android:
@@ -45,23 +44,27 @@ jobs:
     steps:
     - uses: actions/checkout@v6
 
+    - name: Read tool versions
+      id: tool-versions
+      uses: ./.github/actions/tool-versions
+
     - name: Install NDK
-      run: echo "y" | ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager --install "ndk;${{ env.NDK_VERSION }}"
+      run: echo "y" | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${{ steps.tool-versions.outputs.android-ndk }}"
 
     - uses: ./.github/actions/setup-rust
       with:
         targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
         cache: false
 
-    - name: set up JDK 21
+    - name: Set up JDK
       uses: actions/setup-java@v5
       with:
         distribution: temurin
-        java-version: 21
+        java-version: ${{ steps.tool-versions.outputs.java }}
 
     - run: ./bin/fetch-artifact --platform android --release
 
-    - run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" ./bin/build-aar --ringrtc-only --release
+    - run: ./bin/build-aar --ringrtc-only --release
       if: ${{ inputs.dry_run }}
 
     - id: gcp-auth
@@ -72,7 +75,7 @@ jobs:
         service_account: 'github-actions@signal-build-artifacts.iam.gserviceaccount.com'
         token_format: 'access_token'
 
-    - run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" ./bin/build-aar --ringrtc-only --release
+    - run: ./bin/build-aar --ringrtc-only --release
       if: ${{ !inputs.dry_run }}
       env:
         CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}

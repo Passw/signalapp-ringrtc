@@ -210,11 +210,19 @@ jobs:
     - uses: ./.github/actions/setup-rust
       with:
         targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
-    - name: set up JDK 21
+
+    - name: Read tool versions
+      id: tool-versions
+      uses: ./.github/actions/tool-versions
+
+    - name: Install NDK
+      run: echo "y" | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${{ steps.tool-versions.outputs.android-ndk }}"
+
+    - name: Set up JDK
       uses: actions/setup-java@v5
       with:
         distribution: temurin
-        java-version: 21
+        java-version: ${{ steps.tool-versions.outputs.java }}
         cache: gradle
     - run: USE_PREBUILD=1 TYPE=release make android
 
